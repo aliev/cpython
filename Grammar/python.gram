@@ -743,11 +743,11 @@ named_expression[expr_ty]:
     | expression !':='
 
 disjunction[expr_ty] (memo):
-    | a=conjunction b=('or' c=conjunction { c })+ { _PyAST_BoolOp(
+    | a=none_coalesce b=('or' c=none_coalesce { c })+ { _PyAST_BoolOp(
         Or,
         CHECK(asdl_expr_seq*, _PyPegen_seq_insert_in_front(p, a, b)),
         EXTRA) }
-    | conjunction
+    | none_coalesce
 
 conjunction[expr_ty] (memo):
     | a=inversion b=('and' c=inversion { c })+ { _PyAST_BoolOp(
@@ -755,6 +755,11 @@ conjunction[expr_ty] (memo):
         CHECK(asdl_expr_seq*, _PyPegen_seq_insert_in_front(p, a, b)),
         EXTRA) }
     | inversion
+
+# None-coalescing operator between 'or' and 'and'
+none_coalesce[expr_ty]:
+    | a=none_coalesce '??' b=conjunction { _PyAST_NoneCoalesce(a, b, EXTRA) }
+    | conjunction
 
 inversion[expr_ty] (memo):
     | 'not' a=inversion { _PyAST_UnaryOp(Not, a, EXTRA) }

@@ -5193,6 +5193,16 @@ codegen_visit_expr(compiler *c, expr_ty e)
         return codegen_lambda(c, e);
     case IfExp_kind:
         return codegen_ifexp(c, e);
+    case NoneCoalesce_kind: {
+        NEW_JUMP_TARGET_LABEL(c, use_left);
+        VISIT(c, expr, e->v.NoneCoalesce.left);
+        ADDOP_I(c, loc, COPY, 1);
+        ADDOP_JUMP(c, loc, POP_JUMP_IF_NOT_NONE, use_left);
+        ADDOP(c, loc, POP_TOP);
+        VISIT(c, expr, e->v.NoneCoalesce.right);
+        USE_LABEL(c, use_left);
+        break;
+    }
     case Dict_kind:
         return codegen_dict(c, e);
     case Set_kind:

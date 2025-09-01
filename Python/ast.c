@@ -280,6 +280,10 @@ validate_expr(expr_ty exp, expr_context_ty ctx)
             validate_expr(exp->v.IfExp.body, Load) &&
             validate_expr(exp->v.IfExp.orelse, Load);
         break;
+    case NoneCoalesce_kind:
+        ret = validate_expr(exp->v.NoneCoalesce.left, Load) &&
+            validate_expr(exp->v.NoneCoalesce.right, Load);
+        break;
     case Dict_kind:
         if (asdl_seq_LEN(exp->v.Dict.keys) != asdl_seq_LEN(exp->v.Dict.values)) {
             PyErr_SetString(PyExc_ValueError,

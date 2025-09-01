@@ -19,6 +19,7 @@ class _Precedence:
     YIELD = auto()           # 'yield', 'yield from'
     TEST = auto()            # 'if'-'else', 'lambda'
     OR = auto()              # 'or'
+    COALESCE = auto()        # '??' (None-coalescing)
     AND = auto()             # 'and'
     NOT = auto()             # 'not'
     CMP = auto()             # '<', '>', '==', '>=', '<=', '!=',
@@ -913,6 +914,18 @@ class Unparser(NodeVisitor):
         with self.require_parens(operator_precedence, node):
             s = f" {operator} "
             self.interleave(lambda: self.write(s), increasing_level_traverse, node.values)
+
+    def visit_NoneCoalesce(self, node):
+        # Left-associative: a ?? b ?? c == (a ?? b) ?? c
+        operator_precedence = _Precedence.COALESCE
+        with self.require_parens(operator_precedence, node):
+            # left side at current precedence
+            self.set_precedence(operator_precedence, node.left)
+            self.traverse(node.left)
+            self.write(" ?? ")
+            # right side at next tighter precedence to avoid parentheses for chains
+            self.set_precedence(operator_precedence.next(), node.right)
+            self.traverse(node.right)
 
     def visit_Attribute(self, node):
         self.set_precedence(_Precedence.ATOM, node.value)

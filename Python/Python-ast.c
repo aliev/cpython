@@ -129,6 +129,7 @@ void _PyAST_Fini(PyInterpreterState *interp)
     Py_CLEAR(state->Mult_type);
     Py_CLEAR(state->Name_type);
     Py_CLEAR(state->NamedExpr_type);
+    Py_CLEAR(state->NoneCoalesce_type);
     Py_CLEAR(state->Nonlocal_type);
     Py_CLEAR(state->NotEq_singleton);
     Py_CLEAR(state->NotEq_type);
@@ -560,6 +561,10 @@ static const char * const NamedExpr_fields[]={
 static const char * const BinOp_fields[]={
     "left",
     "op",
+    "right",
+};
+static const char * const NoneCoalesce_fields[]={
+    "left",
     "right",
 };
 static const char * const UnaryOp_fields[]={
@@ -2578,6 +2583,43 @@ add_ast_annotations(struct ast_state *state)
         return 0;
     }
     Py_DECREF(BinOp_annotations);
+    PyObject *NoneCoalesce_annotations = PyDict_New();
+    if (!NoneCoalesce_annotations) return 0;
+    {
+        PyObject *type = state->expr_type;
+        Py_INCREF(type);
+        cond = PyDict_SetItemString(NoneCoalesce_annotations, "left", type) ==
+                                    0;
+        Py_DECREF(type);
+        if (!cond) {
+            Py_DECREF(NoneCoalesce_annotations);
+            return 0;
+        }
+    }
+    {
+        PyObject *type = state->expr_type;
+        Py_INCREF(type);
+        cond = PyDict_SetItemString(NoneCoalesce_annotations, "right", type) ==
+                                    0;
+        Py_DECREF(type);
+        if (!cond) {
+            Py_DECREF(NoneCoalesce_annotations);
+            return 0;
+        }
+    }
+    cond = PyObject_SetAttrString(state->NoneCoalesce_type, "_field_types",
+                                  NoneCoalesce_annotations) == 0;
+    if (!cond) {
+        Py_DECREF(NoneCoalesce_annotations);
+        return 0;
+    }
+    cond = PyObject_SetAttrString(state->NoneCoalesce_type, "__annotations__",
+                                  NoneCoalesce_annotations) == 0;
+    if (!cond) {
+        Py_DECREF(NoneCoalesce_annotations);
+        return 0;
+    }
+    Py_DECREF(NoneCoalesce_annotations);
     PyObject *UnaryOp_annotations = PyDict_New();
     if (!UnaryOp_annotations) return 0;
     {
@@ -6385,6 +6427,7 @@ init_types(void *arg)
         "expr = BoolOp(boolop op, expr* values)\n"
         "     | NamedExpr(expr target, expr value)\n"
         "     | BinOp(expr left, operator op, expr right)\n"
+        "     | NoneCoalesce(expr left, expr right)\n"
         "     | UnaryOp(unaryop op, expr operand)\n"
         "     | Lambda(arguments args, expr body)\n"
         "     | IfExp(expr test, expr body, expr orelse)\n"
@@ -6431,6 +6474,11 @@ init_types(void *arg)
                                   BinOp_fields, 3,
         "BinOp(expr left, operator op, expr right)");
     if (!state->BinOp_type) return -1;
+    state->NoneCoalesce_type = make_type(state, "NoneCoalesce",
+                                         state->expr_type, NoneCoalesce_fields,
+                                         2,
+        "NoneCoalesce(expr left, expr right)");
+    if (!state->NoneCoalesce_type) return -1;
     state->UnaryOp_type = make_type(state, "UnaryOp", state->expr_type,
                                     UnaryOp_fields, 2,
         "UnaryOp(unaryop op, expr operand)");
@@ -7816,6 +7864,34 @@ _PyAST_BinOp(expr_ty left, operator_ty op, expr_ty right, int lineno, int
     p->v.BinOp.left = left;
     p->v.BinOp.op = op;
     p->v.BinOp.right = right;
+    p->lineno = lineno;
+    p->col_offset = col_offset;
+    p->end_lineno = end_lineno;
+    p->end_col_offset = end_col_offset;
+    return p;
+}
+
+expr_ty
+_PyAST_NoneCoalesce(expr_ty left, expr_ty right, int lineno, int col_offset,
+                    int end_lineno, int end_col_offset, PyArena *arena)
+{
+    expr_ty p;
+    if (!left) {
+        PyErr_SetString(PyExc_ValueError,
+                        "field 'left' is required for NoneCoalesce");
+        return NULL;
+    }
+    if (!right) {
+        PyErr_SetString(PyExc_ValueError,
+                        "field 'right' is required for NoneCoalesce");
+        return NULL;
+    }
+    p = (expr_ty)_PyArena_Malloc(arena, sizeof(*p));
+    if (!p)
+        return NULL;
+    p->kind = NoneCoalesce_kind;
+    p->v.NoneCoalesce.left = left;
+    p->v.NoneCoalesce.right = right;
     p->lineno = lineno;
     p->col_offset = col_offset;
     p->end_lineno = end_lineno;
@@ -9623,6 +9699,21 @@ ast2obj_expr(struct ast_state *state, void* _o)
             goto failed;
         Py_DECREF(value);
         value = ast2obj_expr(state, o->v.BinOp.right);
+        if (!value) goto failed;
+        if (PyObject_SetAttr(result, state->right, value) == -1)
+            goto failed;
+        Py_DECREF(value);
+        break;
+    case NoneCoalesce_kind:
+        tp = (PyTypeObject *)state->NoneCoalesce_type;
+        result = PyType_GenericNew(tp, NULL, NULL);
+        if (!result) goto failed;
+        value = ast2obj_expr(state, o->v.NoneCoalesce.left);
+        if (!value) goto failed;
+        if (PyObject_SetAttr(result, state->left, value) == -1)
+            goto failed;
+        Py_DECREF(value);
+        value = ast2obj_expr(state, o->v.NoneCoalesce.right);
         if (!value) goto failed;
         if (PyObject_SetAttr(result, state->right, value) == -1)
             goto failed;
@@ -14055,6 +14146,54 @@ obj2ast_expr(struct ast_state *state, PyObject* obj, expr_ty* out, PyArena*
         if (*out == NULL) goto failed;
         return 0;
     }
+    tp = state->NoneCoalesce_type;
+    isinstance = PyObject_IsInstance(obj, tp);
+    if (isinstance == -1) {
+        return -1;
+    }
+    if (isinstance) {
+        expr_ty left;
+        expr_ty right;
+
+        if (PyObject_GetOptionalAttr(obj, state->left, &tmp) < 0) {
+            return -1;
+        }
+        if (tmp == NULL) {
+            PyErr_SetString(PyExc_TypeError, "required field \"left\" missing from NoneCoalesce");
+            return -1;
+        }
+        else {
+            int res;
+            if (_Py_EnterRecursiveCall(" while traversing 'NoneCoalesce' node")) {
+                goto failed;
+            }
+            res = obj2ast_expr(state, tmp, &left, arena);
+            _Py_LeaveRecursiveCall();
+            if (res != 0) goto failed;
+            Py_CLEAR(tmp);
+        }
+        if (PyObject_GetOptionalAttr(obj, state->right, &tmp) < 0) {
+            return -1;
+        }
+        if (tmp == NULL) {
+            PyErr_SetString(PyExc_TypeError, "required field \"right\" missing from NoneCoalesce");
+            return -1;
+        }
+        else {
+            int res;
+            if (_Py_EnterRecursiveCall(" while traversing 'NoneCoalesce' node")) {
+                goto failed;
+            }
+            res = obj2ast_expr(state, tmp, &right, arena);
+            _Py_LeaveRecursiveCall();
+            if (res != 0) goto failed;
+            Py_CLEAR(tmp);
+        }
+        *out = _PyAST_NoneCoalesce(left, right, lineno, col_offset, end_lineno,
+                                   end_col_offset, arena);
+        if (*out == NULL) goto failed;
+        return 0;
+    }
     tp = state->UnaryOp_type;
     isinstance = PyObject_IsInstance(obj, tp);
     if (isinstance == -1) {
@@ -18113,6 +18252,10 @@ astmodule_exec(PyObject *m)
         return -1;
     }
     if (PyModule_AddObjectRef(m, "BinOp", state->BinOp_type) < 0) {
+        return -1;
+    }
+    if (PyModule_AddObjectRef(m, "NoneCoalesce", state->NoneCoalesce_type) < 0)
+        {
         return -1;
     }
     if (PyModule_AddObjectRef(m, "UnaryOp", state->UnaryOp_type) < 0) {
